@@ -1,0 +1,35 @@
+{
+  "_comment": "One entry per transform pattern. Each points at the DCR that applies that pattern's transformKql and writes to InjectionLab_CL. Copy to config.json and fill in. NEVER point these at a production workspace.",
+  "patterns": {
+    "T0": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000T0",
+      "stream_name": "Custom-InjectionLab_CL"
+    },
+    "T1": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000T1",
+      "stream_name": "Custom-InjectionLab_CL"
+    },
+    "T2": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000T2",
+      "stream_name": "Custom-InjectionLab_CL"
+    },
+    "T3": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000T3",
+      "stream_name": "Custom-InjectionLab_CL"
+    },
+    "T4": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000T4",
+      "stream_name": "Custom-InjectionLab_CL"
+    },
+    "TT": {
+      "dce_endpoint": "https://<your-dce>.<region>.ingest.monitor.azure.com",
+      "dcr_immutable_id": "dcr-0000000000000000000000000000TT",
+      "stream_name": "Custom-InjectionLab_CL"
+    }
+  }
+}

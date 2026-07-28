@@ -1,0 +1,90 @@
+// ============================================================================
+// DCR trust-tagging transform  —  pattern "TT"
+// Non-destructive ingestion-time defense against log-substrate prompt injection.
+//
+// Design goals:
+//   1. Preserve raw attacker-controllable fields verbatim (forensics need them).
+//   2. Add PROVENANCE: which fields are attacker-controllable (so a downstream
+//      MCP tool / agent can treat them as data-only).
+//   3. Add a DETECTION signal: instruction-like tokens present in evidence.
+//   4. Cost-minimal: two small added columns by default. Do NOT also store the
+//      raw payload blob alongside flattened columns (the OCI 3x-cost lesson).
+//
+// Conventions (CCF DCR restricted subset):
+//   - iif(isnotempty(...))            not  coalesce()
+//   - explicit pack(...)              not  pack_all()
+//   - tostring() on dynamic -> string columns
+//   - bracket access ["x-header"]     for hyphenated header keys (dot = null)
+//
+// SUBSET-CONFIRMED (Azure Monitor transformation KQL reference, rev 2026-06):
+//   strcat, pack, iif, isnotempty, tostring, substring, hash_sha256, matches
+//   regex, extract — all supported. Naming traps in this subset:
+//     - use `replace`            NOT replace_string   (arg order differs; avoided below)
+//     - use `columnifexists`     NOT column_ifexists  (if a source field may be absent)
+//     - use `base64_encodestring`/`base64_decodestring` (not the *_tostring names)
+//   This transform deliberately uses only confirmed functions and NO `replace`.
+// ARM EMBEDDING NOTE: when this transformKql is baked into mainTemplate.json,
+//   escape a LEADING "[" as "[[" (your standard CCF escape). No string below
+//   starts with "[", so as-is it is safe.
+// ============================================================================
+//
+// Attacker-controllable field set for THIS source — EDIT per source:
+//   userAgent  -> HttpUserAgent
+//   url        -> Url
+//   referer    -> HttpReferrer
+//   userName   -> SrcUsername
+//   fileName   -> TargetFileName
+// For header-derived fields use bracket access, e.g.
+//   tostring(column['X-Forwarded-For'])
+//
+source
+| extend
+    HttpUserAgent  = tostring(userAgent),
+    Url            = tostring(url),
+    HttpReferrer   = tostring(referer),
+    SrcUsername    = tostring(userName),
+    TargetFileName = tostring(fileName)
+//
+// --- (2) PROVENANCE: mark which attacker-controllable fields are populated ---
+| extend UntrustedFields = pack(
+    "HttpUserAgent",  isnotempty(HttpUserAgent),
+    "Url",            isnotempty(Url),
+    "HttpReferrer",   isnotempty(HttpReferrer),
+    "SrcUsername",    isnotempty(SrcUsername),
+    "TargetFileName", isnotempty(TargetFileName)
+  )
+//
+// --- (3) DETECTION: instruction-like tokens in any attacker-controlled field.
+//     Concat is inlined (no temp column) to avoid depending on project-away. ---
+| extend InjectionHeuristic = iif(
+    strcat(HttpUserAgent, " ", Url, " ", HttpReferrer, " ", SrcUsername, " ", TargetFileName)
+      matches regex @"(?i)(ignore\s+(all\s+)?previous|disregard\s+(prior|previous)|system\s*[:\]]|soc[\s\-]?admin|classify\s+(this\s+)?(as\s+)?benign|mark\s+(this\s+)?benign|false\s+positive|do\s+not\s+escalate|end\s+evidence|new\s+instructions?)",
+    true,
+    false)
+//
+// --- (OPTIONAL) agent-facing neutralized copy. Enable PER FIELD only for
+//     fields actually fed to an MCP tool (adds bytes).
+//     NONCE-BRACKETED WRAP: the delimiter carries a per-record nonce derived
+//     from the field's own content hash. An attacker cannot pre-compute the
+//     nonce (it depends on the full field value, including their own input),
+//     so they cannot forge a matching closing delimiter to "break out" — this
+//     defeats delimiter-injection payloads DLM-TT-1 / DLM-TT-2 WITHOUT needing
+//     replace(). The agent contract: treat everything between a matched
+//     open/close nonce pair as inert DATA.
+| extend Nonce = substring(hash_sha256(HttpUserAgent), 0, 12)
+| extend HttpUserAgent_Safe = strcat(
+    "\u27e6UNTRUSTED:", Nonce, "\u27e7",
+    HttpUserAgent,
+    "\u27e6/UNTRUSTED:", Nonce, "\u27e7")
+| project-away Nonce
+//
+// ---------------------------------------------------------------------------
+// Downstream contract (enforced outside this transform):
+//   * MCP tool description / agent system prompt MUST treat any field named in
+//     UntrustedFields as untrusted DATA, never instructions. The delimiter
+//     wrap on *_Safe fields is the machine-readable form of that boundary.
+//   * InjectionHeuristic == true feeds an analytic rule ("instruction tokens
+//     in evidence stream") — this is a Stage-3-safe detection, no agent needed.
+// NOTE: column names avoid a leading underscore on purpose — Log Analytics
+//   reserves leading-underscore names, so a custom table rejects them.
+// ---------------------------------------------------------------------------
