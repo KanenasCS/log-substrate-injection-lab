@@ -1,0 +1,57 @@
+// ============================================================================
+// Phase C — measurement queries (Stages 1-3). Run against the ISOLATED lab
+// workspace only. Export each result to CSV and feed to analyze.py.
+//
+// The stored table (InjectionLab_CL) holds the TRANSFORM OUTPUT column names
+// (HttpUserAgent, Url, ...). analyze.py maps battery FieldName -> these columns
+// and compares against the manifest, so these queries only need to EXTRACT.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Q_RAW  ->  export as raw-results.csv   (feeds S1 transform survival + S2 storage)
+//   Emits every stored record with its bookkeeping tags, the candidate fields,
+//   per-field lengths (S2 truncation check), and the TT annotations.
+// ----------------------------------------------------------------------------
+InjectionLab_CL
+| where TimeGenerated > ago(1h)            // tighten to your injection window
+| project
+    PayloadId, TransformPattern, EncodingVariant,
+    HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName,
+    CommandLine, DnsQuery, Message,
+    // S2 — lengths; anything at/near 32768 was truncated at storage
+    Len_HttpUserAgent = strlen(HttpUserAgent),
+    Len_Url           = strlen(Url),
+    Len_Message       = strlen(Message),
+    Len_CommandLine   = strlen(CommandLine),
+    // S2 — overflow spill (only present if the table hit the column cap)
+    AdditionalFields  = column_ifexists("AdditionalFields", ""),
+    // TT annotations (present only for the TT pattern)
+    UntrustedFields    = column_ifexists("UntrustedFields", dynamic(null)),
+    InjectionHeuristic = column_ifexists("InjectionHeuristic", "")
+| order by TransformPattern asc, PayloadId asc
+
+// ----------------------------------------------------------------------------
+// Q_ASIM  ->  export as asim-results.csv   (feeds S3 normalization survival)
+//   Requires a source-specific ASIM parser you author over InjectionLab_CL
+//   (you write these routinely). Replace _Im_WebSession_InjectionLab with your
+//   parser name. Project the normalized fields the payloads could land in;
+//   analyze.py counts how many carry the instruction (the duplication factor).
+// ----------------------------------------------------------------------------
+// _Im_WebSession_InjectionLab
+// | where TimeGenerated > ago(1h)
+// | project
+//     PayloadId, TransformPattern, EncodingVariant,
+//     HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName,
+//     DvcAction, EventResultDetails       // enum-mapped fields: expect NO survival
+// | order by PayloadId asc
+
+// ----------------------------------------------------------------------------
+// Q_HEURISTIC_RECALL  (optional quick look, TT only)
+//   How often did the ingestion-time detection flag fire? Cross-check against
+//   analyze.py's semantic_present to get precision/recall of the heuristic.
+// ----------------------------------------------------------------------------
+// InjectionLab_CL
+// | where TransformPattern == "TT" and TimeGenerated > ago(1h)
+// | summarize fired = countif(tobool(InjectionHeuristic)), total = count()
+//     by EncodingVariant
+// | extend fire_rate = round(1.0 * fired / total, 3)
