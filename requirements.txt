@@ -1,0 +1,6 @@
+# inject.py --dry-run needs NOTHING beyond the Python 3.9+ stdlib.
+# The live upload path (inject.py without --dry-run) needs:
+azure-identity>=1.16
+azure-monitor-ingestion>=1.0
+# analyze.py needs:
+pandas>=2.0
