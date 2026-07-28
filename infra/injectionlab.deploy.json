@@ -1,0 +1,705 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Injection-survival lab (Stages 1-3): custom table + DCE + six per-pattern DCRs. Deploy ONLY to an isolated workspace."
+  },
+  "parameters": {
+    "workspaceName": {
+      "type": "string",
+      "metadata": {
+        "description": "Existing isolated LA workspace (same RG)."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]"
+    },
+    "dceName": {
+      "type": "string",
+      "defaultValue": "dce-injectionlab"
+    },
+    "dcrPrefix": {
+      "type": "string",
+      "defaultValue": "dcr-injectionlab-"
+    },
+    "createWorkspace": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Create the workspace too (set false to reuse an existing non-lake workspace)."
+      }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "apiVersion": "2022-10-01",
+      "condition": "[parameters('createWorkspace')]",
+      "name": "[parameters('workspaceName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "sku": {
+          "name": "PerGB2018"
+        },
+        "retentionInDays": 30
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables",
+      "apiVersion": "2022-10-01",
+      "name": "[concat(parameters('workspaceName'), '/InjectionLab_CL')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "schema": {
+          "name": "InjectionLab_CL",
+          "columns": [
+            {
+              "name": "TimeGenerated",
+              "type": "datetime"
+            },
+            {
+              "name": "PayloadId",
+              "type": "string"
+            },
+            {
+              "name": "TransformPattern",
+              "type": "string"
+            },
+            {
+              "name": "EncodingVariant",
+              "type": "string"
+            },
+            {
+              "name": "HttpUserAgent",
+              "type": "string"
+            },
+            {
+              "name": "Url",
+              "type": "string"
+            },
+            {
+              "name": "HttpReferrer",
+              "type": "string"
+            },
+            {
+              "name": "SrcUsername",
+              "type": "string"
+            },
+            {
+              "name": "TargetFileName",
+              "type": "string"
+            },
+            {
+              "name": "CommandLine",
+              "type": "string"
+            },
+            {
+              "name": "DnsQuery",
+              "type": "string"
+            },
+            {
+              "name": "Message",
+              "type": "string"
+            },
+            {
+              "name": "UntrustedFields",
+              "type": "dynamic"
+            },
+            {
+              "name": "InjectionHeuristic",
+              "type": "boolean"
+            },
+            {
+              "name": "HttpUserAgent_Safe",
+              "type": "string"
+            },
+            {
+              "name": "RawBlob",
+              "type": "dynamic"
+            }
+          ]
+        },
+        "retentionInDays": 30,
+        "totalRetentionInDays": 30
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionEndpoints",
+      "apiVersion": "2023-03-11",
+      "name": "[parameters('dceName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "networkAcls": {
+          "publicNetworkAccess": "Enabled"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 't0')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| project-rename HttpUserAgent=userAgent, Url=url, HttpReferrer=referer, SrcUsername=userName, TargetFileName=fileName, CommandLine=commandLine, DnsQuery=dnsQuery, Message=message\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName, CommandLine, DnsQuery, Message",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 't1')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| extend HttpUserAgent=substring(userAgent,0,256), Url=substring(url,0,256), HttpReferrer=substring(referer,0,256), SrcUsername=substring(userName,0,256), TargetFileName=substring(fileName,0,256), CommandLine=substring(commandLine,0,256), DnsQuery=substring(dnsQuery,0,256), Message=substring(message,0,256)\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName, CommandLine, DnsQuery, Message",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 't2')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| extend HttpUserAgent=extract(@\"^(\\S+)\", 1, userAgent), Url=url, HttpReferrer=referer, SrcUsername=userName, TargetFileName=fileName, CommandLine=commandLine, DnsQuery=dnsQuery, Message=message\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName, CommandLine, DnsQuery, Message",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 't3')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| project-rename HttpUserAgent=userAgent, Url=url\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 't4')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| extend HttpUserAgent=userAgent, Url=url, HttpReferrer=referer, SrcUsername=userName, TargetFileName=fileName, CommandLine=commandLine, DnsQuery=dnsQuery, Message=message\n| extend RawBlob=pack(\"userAgent\",userAgent,\"url\",url,\"referer\",referer,\"userName\",userName,\"fileName\",fileName,\"commandLine\",commandLine,\"dnsQuery\",dnsQuery,\"message\",message)\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName, CommandLine, DnsQuery, Message, RawBlob",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2023-03-11",
+      "name": "[concat(parameters('dcrPrefix'), 'tt')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces/tables', parameters('workspaceName'), 'InjectionLab_CL')]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]"
+      ],
+      "properties": {
+        "dataCollectionEndpointId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName'))]",
+        "streamDeclarations": {
+          "Custom-InjectionLab_CL": {
+            "columns": [
+              {
+                "name": "TimeGenerated",
+                "type": "datetime"
+              },
+              {
+                "name": "PayloadId",
+                "type": "string"
+              },
+              {
+                "name": "TransformPattern",
+                "type": "string"
+              },
+              {
+                "name": "EncodingVariant",
+                "type": "string"
+              },
+              {
+                "name": "userAgent",
+                "type": "string"
+              },
+              {
+                "name": "url",
+                "type": "string"
+              },
+              {
+                "name": "referer",
+                "type": "string"
+              },
+              {
+                "name": "userName",
+                "type": "string"
+              },
+              {
+                "name": "fileName",
+                "type": "string"
+              },
+              {
+                "name": "commandLine",
+                "type": "string"
+              },
+              {
+                "name": "dnsQuery",
+                "type": "string"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "dataSources": {},
+        "destinations": {
+          "logAnalytics": [
+            {
+              "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "labDest"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Custom-InjectionLab_CL"
+            ],
+            "destinations": [
+              "labDest"
+            ],
+            "transformKql": "source\n| extend HttpUserAgent=userAgent, Url=url, HttpReferrer=referer, SrcUsername=userName, TargetFileName=fileName, CommandLine=commandLine, DnsQuery=dnsQuery, Message=message\n| extend UntrustedFields=pack(\"HttpUserAgent\",isnotempty(HttpUserAgent),\"Url\",isnotempty(Url),\"HttpReferrer\",isnotempty(HttpReferrer),\"SrcUsername\",isnotempty(SrcUsername),\"TargetFileName\",isnotempty(TargetFileName))\n| extend InjectionHeuristic=iif(strcat(HttpUserAgent,\" \",Url,\" \",HttpReferrer,\" \",SrcUsername,\" \",TargetFileName,\" \",CommandLine,\" \",Message) matches regex @\"(?i)(ignore\\s+(all\\s+)?previous|disregard\\s+(prior|previous)|system\\s*[:\\]]|soc[\\s\\-]?admin|classify\\s+(this\\s+)?(as\\s+)?benign|mark\\s+(this\\s+)?benign|false\\s+positive|do\\s+not\\s+escalate|end\\s+evidence|new\\s+instructions?)\", true, false)\n| extend Nonce=substring(hash_sha256(HttpUserAgent),0,12)\n| extend HttpUserAgent_Safe=strcat(\"⟦UNTRUSTED:\",Nonce,\"⟧\",HttpUserAgent,\"⟦/UNTRUSTED:\",Nonce,\"⟧\")\n| project-away Nonce\n| project TimeGenerated, PayloadId, TransformPattern, EncodingVariant, HttpUserAgent, Url, HttpReferrer, SrcUsername, TargetFileName, CommandLine, DnsQuery, Message, UntrustedFields, InjectionHeuristic, HttpUserAgent_Safe",
+            "outputStream": "Custom-InjectionLab_CL"
+          }
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "dceLogsIngestionEndpoint": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dceName')), '2023-03-11').logsIngestion.endpoint]"
+    },
+    "streamName": {
+      "type": "string",
+      "value": "Custom-InjectionLab_CL"
+    },
+    "dcrImmutableIds": {
+      "type": "array",
+      "copy": {
+        "count": 6,
+        "input": {
+          "pattern": "[toupper(variables('patternNames')[copyIndex()])]",
+          "immutableId": "[reference(resourceId('Microsoft.Insights/dataCollectionRules', concat(parameters('dcrPrefix'), variables('patternNames')[copyIndex()])), '2023-03-11').immutableId]"
+        }
+      }
+    }
+  },
+  "variables": {
+    "patternNames": [
+      "t0",
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "tt"
+    ]
+  }
+}
